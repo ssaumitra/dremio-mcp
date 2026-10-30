@@ -1,15 +1,22 @@
+# The Python image and the Python package indexes are build arguments, so that a build can read
+# them from a proxy. The defaults are the public sources.
+ARG PYTHON_IMAGE=python:3.13.14-alpine3.24
+
 # Build stage
-FROM python:3.13.14-alpine3.24 AS builder
+FROM ${PYTHON_IMAGE} AS builder
+
+ARG PIP_INDEX_URL=https://pypi.org/simple
+ARG UV_DEFAULT_INDEX=https://pypi.org/simple
 
 ENV UV_COMPILE_BYTECODE=1 \
     UV_LINK_MODE=copy
 
 WORKDIR /build
 
-# Copy project files
-COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
-RUN chmod +x /bin/uv /bin/uvx
+# uv comes from the package index instead of a ghcr.io image
+RUN pip install --no-cache-dir uv
 
+# Copy project files
 COPY pyproject.toml uv.lock README.md src/ ./
 
 RUN uv sync --no-dev --frozen
@@ -19,7 +26,9 @@ RUN uv build --wheel -o /dist
 
 
 # Runtime stage
-FROM python:3.13.14-alpine3.24
+FROM ${PYTHON_IMAGE}
+
+ARG PIP_INDEX_URL=https://pypi.org/simple
 
 # Create non-root user (Alpine/busybox: adduser, not useradd)
 RUN adduser -D -u 1001 appuser

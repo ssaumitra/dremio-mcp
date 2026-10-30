@@ -10,6 +10,11 @@ jobs:
   piper:
     uses: "project-piper/piper-pipeline-github/.github/workflows/sap-piper-workflow.yml@v1"
     secrets: inherit
+    with:
+      # Without this, every stage asks for [ "self-hosted" ] alone, which any runner in the group
+      # can take, including an ARM one that cannot run the x64 Piper binary. A solinas label gets
+      # a SUGAR runner with the default image, which is x64.
+      runs-on: '[ "self-hosted", "solinas" ]'
     permissions:
       contents: write
       id-token: write

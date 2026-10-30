@@ -8,16 +8,71 @@ general:
   vaultNamespace: 'ies/hyperspace/pipelines'
   nativeBuild: true
 stages:
+  Build:
+    # dockerBuild is inactive by default, this opts in. kanikoExecute would otherwise run as well
+    # for buildTool docker.
+    dockerBuild: true
+    kanikoExecute: false
+    # pythonBuild is active by default only for buildTool pip. This opts in, to run the tests.
+    pythonBuild: true
   Release:
     sapDownloadArtifact: false
   Post:
     # Secret rotation handled by Hyperspace Portal, enabling it back might cause unintended behavior
     vaultRotateSecretId: false
 steps:
+  # The version comes from pyproject.toml: <major>.<minor>.<patch> from the file, then the build
+  # timestamp. Every promoted tag is immutable, so each productive run gets a new tag.
+  artifactPrepareVersion:
+    dockerVersionSource: 'pip'
+    versioningType: 'cloud_noTag'
+    includeCommitId: false
+  pythonBuild:
+    # Builds the project in a virtual environment and runs pytest with coverage. The image and the
+    # package index are SAP Artifactory proxies. The step activates the environment with bash, so
+    # the image is not Alpine. The effective default publishes the wheel to PyPI with no target
+    # repository set, so publishing is switched off.
+    publish: false
+    runTests: true
+    # pytest.ini stops at the first failure and prints the locals. This keeps -v only.
+    testOptions:
+      - '-o'
+      - 'addopts=-v'
+    # The virtual environment sits in the workspace, and hatchling adds every file that .gitignore
+    # does not list to the source distribution. .venv is listed, the default name is not.
+    virtualEnvironmentName: '.venv'
+    dockerImage: 'public.int.repositories.cloud.sap/python:3.13.14-slim'
+    dockerEnvVars:
+      # The container runs as UID 1000 with HOME set to /, and the tests write ~/.config/dremioai.
+      HOME: '/tmp'
+      # Two tests start the server with uv run, so the uv of the virtual environment must be on the
+      # path. The workspace sits at the same place on every runner.
+      PATH: '/opt/actions-runner/_work/dremio-mcp/dremio-mcp/.venv/bin:/usr/local/bin:/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin'
+      UV_DEFAULT_INDEX: 'https://int.repositories.cloud.sap/artifactory/api/pypi/proxy-3rd-party-pypi/simple/'
+      PIP_INDEX_URL: 'https://int.repositories.cloud.sap/artifactory/api/pypi/proxy-3rd-party-pypi/simple/'
   sapCallStagingService:
     url: 'https://staging.repositories.cloud.sap/stage/api'
     profile: 'group-sap-dremio-project-default'
-  kanikoExecute:
-    containerImageName: 'dremio-mcp'
+    repositoryFormats:
+      - 'docker'
+  dockerBuild:
+    # One docker buildx build of the root Dockerfile. The registry, the credentials and the tag
+    # come from the staging group and the prepared version. The Python image and the Python
+    # package indexes are read from SAP Artifactory through the Dockerfile build arguments.
+    multipleImages:
+      - containerImageName: 'dremio-1093/dremio/dremio-daas-mcp-server'
+        dockerfilePath: 'Dockerfile'
+        contextSubPath: '.'
+    readImageDigest: true
+    # Push plain image manifests, without provenance or SBOM attestation manifests.
+    buildOptions:
+      - '--provenance=false'
+      - '--sbom=false'
+      - '--build-arg'
+      - 'PYTHON_IMAGE=public.int.repositories.cloud.sap/python:3.13.14-alpine3.24'
+      - '--build-arg'
+      - 'PIP_INDEX_URL=https://int.repositories.cloud.sap/artifactory/api/pypi/proxy-3rd-party-pypi/simple/'
+      - '--build-arg'
+      - 'UV_DEFAULT_INDEX=https://int.repositories.cloud.sap/artifactory/api/pypi/proxy-3rd-party-pypi/simple/'
   sapCumulusUpload:
     pipelineId: '13c03f5d-d60c-4955-97f9-aae0b51889b0'
