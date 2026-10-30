@@ -71,6 +71,8 @@ steps:
       - '--build-arg'
       - 'PYTHON_IMAGE=public.int.repositories.cloud.sap/python:3.13.14-alpine3.24'
       - '--build-arg'
+      - 'UV_IMAGE=ghcr-io.int.repositories.cloud.sap/astral-sh/uv:latest'
+      - '--build-arg'
       - 'PIP_INDEX_URL=https://int.repositories.cloud.sap/artifactory/api/pypi/proxy-3rd-party-pypi/simple/'
       - '--build-arg'
       - 'UV_DEFAULT_INDEX=https://int.repositories.cloud.sap/artifactory/api/pypi/proxy-3rd-party-pypi/simple/'
