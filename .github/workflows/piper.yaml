@@ -8,7 +8,7 @@ on:
 
 jobs:
   piper:
-    uses: "project-piper/piper-pipeline-github/.github/workflows/sap-piper-workflow.yml@v1"
+    uses: "project-piper/piper-pipeline-github/.github/workflows/sap-piper-workflow.yml@6b4eb9e3082339fccdfed6c8124e09211114570b" # version unknown; SAP recovery pin
     secrets: inherit
     with:
       # Without this, every stage asks for [ "self-hosted" ] alone, which any runner in the group
