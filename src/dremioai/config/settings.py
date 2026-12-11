@@ -28,6 +28,9 @@ from pydantic import (
     ConfigDict,
     field_serializer,
     AliasChoices,
+    SerializationInfo,
+    SerializerFunctionWrapHandler,
+    WrapSerializer,
 )
 from pydantic_settings import (
     BaseSettings,
@@ -89,6 +92,35 @@ class NoFlag:
 class RuntimeMutable:
     """Mark a field as safe to update from a runtime config reload."""
     pass
+
+
+class Secret(WrapSerializer):
+    """Mark a field as holding a credential; masked when dumped with REDACT_SECRETS.
+
+    Usage: field: Annotated[str, Secret()] = Field(...)
+    """
+
+    REDACTED = "<redacted>"
+    # serialization context key: model_dump(context={Secret.REDACT_SECRETS: True})
+    REDACT_SECRETS = "redact_secrets"
+
+    @staticmethod
+    def _serialize(
+        value: Any, handler: SerializerFunctionWrapHandler, info: SerializationInfo
+    ) -> Any:
+        out = handler(value)
+        # file references (@/path/to/token) do not contain the secret, so they are kept
+        if (
+            (info.context or {}).get(Secret.REDACT_SECRETS)
+            and isinstance(out, str)
+            and out
+            and not out.startswith("@")
+        ):
+            return Secret.REDACTED
+        return out
+
+    def __init__(self):
+        super().__init__(Secret._serialize)
 
 
 @dataclass
@@ -203,7 +235,7 @@ class Model(StrEnum):
 
 class OAuth2(BaseModel):
     client_id: str
-    refresh_token: Optional[str] = None
+    refresh_token: Annotated[Optional[str], Secret()] = None
     dremio_user_identifier: Optional[str] = None
     expiry: Optional[datetime] = None
     model_config = ConfigDict(validate_assignment=True)
@@ -249,7 +281,9 @@ class ApiSettings(FlagAwareModel):
 
 class LaunchDarkly(BaseModel):
 
-    sdk_key: Optional[Annotated[str, AfterValidator(_resolve_token_file)]] = Field(
+    sdk_key: Optional[
+        Annotated[str, AfterValidator(_resolve_token_file), Secret()]
+    ] = Field(
         default=None,
         description="LaunchDarkly SDK key (can be file path with @ prefix or direct value)",
     )
@@ -266,7 +300,9 @@ class Dremio(FlagAwareModel):
         AfterValidator(_resolve_dremio_uri),
         NoFlag(),
     ]
-    raw_pat: Annotated[Optional[str], NoFlag()] = Field(default=None, alias="pat")
+    raw_pat: Annotated[Optional[str], NoFlag(), Secret()] = Field(
+        default=None, alias="pat"
+    )
     raw_project_id: Annotated[Optional[ProjectId], NoFlag()] = Field(
         default=None, alias="project_id"
     )
@@ -341,10 +377,6 @@ class Dremio(FlagAwareModel):
         description="Server-side upper limit on the number of TABLE/VIEW results returned by SearchTableAndViews.",
     )
 
-    @field_serializer("raw_pat")
-    def serialize_pat(self, pat: str):
-        return self.raw_pat if pat != self.raw_pat else pat
-
     @property
     def oauth_configured(self) -> bool:
         return self.oauth2 is not None
@@ -411,7 +443,7 @@ class Dremio(FlagAwareModel):
 
 
 class OpenAi(BaseModel):
-    api_key: Annotated[str, AfterValidator(_resolve_token_file)] = None
+    api_key: Annotated[str, AfterValidator(_resolve_token_file), Secret()] = None
     model: Optional[str] = Field(default="gpt-4o")
     org: Optional[str] = Field(default=None)
     model_config = ConfigDict(validate_assignment=True)
@@ -431,7 +463,7 @@ class LangChain(BaseModel):
 
 class Prometheus(BaseModel):
     uri: Union[HttpUrl, str]
-    token: str
+    token: Annotated[str, Secret()]
     model_config = ConfigDict(validate_assignment=True)
 
 
@@ -454,7 +486,7 @@ class MCPServer(BaseModel):
 
 
 class Anthropic(BaseModel):
-    api_key: Annotated[str, AfterValidator(_resolve_token_file)] = None
+    api_key: Annotated[str, AfterValidator(_resolve_token_file), Secret()] = None
     chat_model: Optional[str] = Field(default=None)
     model_config = ConfigDict(validate_assignment=True)
 
@@ -864,7 +896,12 @@ def write_settings(
         inst = instance()
 
     d = inst.model_dump(
-        exclude_none=True, mode="json", exclude_unset=True, by_alias=True
+        exclude_none=True,
+        mode="json",
+        exclude_unset=True,
+        by_alias=True,
+        # never echo credentials on a dry run; only the real write needs the raw values
+        context={Secret.REDACT_SECRETS: dry_run},
     )
     add_representer(
         str,
